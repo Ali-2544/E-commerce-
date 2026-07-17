@@ -1,0 +1,246 @@
+// Prisma schema for the Atelier clothing e-commerce store.
+// Datasource: PostgreSQL. Client: prisma-client-js.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  // App queries go through the POOLED connection (required on serverless, where
+  // many short-lived functions would otherwise exhaust Postgres connections).
+  url      = env("DATABASE_URL")
+  // Migrations need a DIRECT (unpooled) connection. Locally both point at the
+  // same self-contained cluster; on Vercel they are the pooled/direct URLs your
+  // Postgres provider (Neon/Supabase) gives you.
+  directUrl = env("DIRECT_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Role {
+  CUSTOMER
+  ADMIN
+}
+
+enum OrderStatus {
+  PENDING
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  COD
+  CARD
+}
+
+enum MessageStatus {
+  UNREAD
+  READ
+  REPLIED
+}
+
+enum ChatSender {
+  CUSTOMER
+  ADMIN
+}
+
+enum ConversationStatus {
+  OPEN
+  CLOSED
+}
+
+// ---------------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------------
+
+model User {
+  id             String     @id @default(cuid())
+  name           String
+  email          String     @unique
+  hashedPassword String
+  role           Role       @default(CUSTOMER)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  // Default shipping details, saved from the account profile so returning
+  // customers don't retype their address at every checkout. All optional: an
+  // account is usable without them, and checkout falls back to manual entry.
+  // Orders still snapshot their own address (see Order) — editing the profile
+  // must never rewrite the address a past order shipped to.
+  phone          String?
+  address        String?
+  city           String?
+  state          String?
+  zip            String?
+  country        String?
+
+  orders        Order[]
+  cartItems     CartItem[]
+  conversations Conversation[]
+
+  @@index([email])
+}
+
+model Category {
+  id        String    @id @default(cuid())
+  name      String
+  slug      String    @unique
+  image     String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  products Product[]
+
+  @@index([slug])
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String
+  price       Decimal  @db.Decimal(10, 2)
+  salePrice   Decimal? @db.Decimal(10, 2)
+  images      String[]
+  sizes       String[]
+  colors      String[]
+  stock       Int      @default(0)
+  featured    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  orderItems OrderItem[]
+  cartItems  CartItem[]
+
+  @@index([slug])
+  @@index([categoryId])
+  @@index([featured])
+}
+
+model Order {
+  id            String        @id @default(cuid())
+  // Either a registered user or a guest checkout (guestEmail).
+  userId        String?
+  user          User?         @relation(fields: [userId], references: [id])
+  guestEmail    String?
+  status        OrderStatus   @default(PENDING)
+
+  // Shipping address (denormalized onto the order for history integrity).
+  shippingName    String
+  shippingEmail   String
+  shippingPhone   String
+  shippingAddress String
+  shippingCity    String
+  shippingState   String
+  shippingZip     String
+  shippingCountry String
+
+  subtotal      Decimal       @db.Decimal(10, 2)
+  shippingCost  Decimal       @db.Decimal(10, 2)
+  total         Decimal       @db.Decimal(10, 2)
+  paymentMethod PaymentMethod
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items OrderItem[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id       String  @id @default(cuid())
+  orderId  String
+  order    Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  product  Product @relation(fields: [productId], references: [id])
+
+  // Snapshot of product details at purchase time.
+  name     String
+  price    Decimal @db.Decimal(10, 2)
+  size     String
+  color    String
+  quantity Int
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+model Message {
+  id        String        @id @default(cuid())
+  name      String
+  email     String
+  subject   String
+  body      String
+  status    MessageStatus @default(UNREAD)
+  reply     String?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model CartItem {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  size      String
+  color     String
+  quantity  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // A given variant (product + size + color) is unique per user's cart.
+  @@unique([userId, productId, size, color])
+  @@index([userId])
+}
+
+// A live support chat thread between one customer and the admin side.
+// Either tied to a registered user, or to a guest (guestName/guestEmail). A
+// guest identifies with the conversation's unguessable cuid, stored client-side
+// — the same trust model as guest orders.
+model Conversation {
+  id            String             @id @default(cuid())
+  userId        String?
+  user          User?              @relation(fields: [userId], references: [id])
+  guestName     String?
+  guestEmail    String?
+  status        ConversationStatus @default(OPEN)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  lastMessageAt DateTime           @default(now())
+
+  messages ChatMessage[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([lastMessageAt])
+}
+
+model ChatMessage {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         ChatSender
+  body           String
+  // Per-side read flags drive the unread badges on each end.
+  readByAdmin    Boolean      @default(false)
+  readByCustomer Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId])
+  @@index([createdAt])
+}

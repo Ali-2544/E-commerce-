@@ -1,0 +1,24 @@
+# Local development database for the Atelier store.
+# Runs Postgres 16 on host port 5433 to avoid clashing with a native
+# Postgres install on 5432. Data persists in the named volume `atelier_pgdata`.
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: atelier-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ecommerce
+      POSTGRES_PASSWORD: ecommerce
+      POSTGRES_DB: ecommerce
+    ports:
+      - '5433:5432'
+    volumes:
+      - atelier_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ecommerce -d ecommerce']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  atelier_pgdata:
